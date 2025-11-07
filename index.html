@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Travelling Salesman Problem Visualizer (ACO)</title>
+  <style>
+    body {
+      background: #101820;
+      color: white;
+      font-family: Arial, sans-serif;
+      text-align: center;
+      margin: 0;
+      overflow: hidden;
+    }
+    header {
+      background: rgba(0,0,0,0.5);
+      padding: 10px 0;
+      position: fixed;
+      top: 0;
+      width: 100%;
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      backdrop-filter: blur(6px);
+    }
+    h1 {
+      margin: 5px 0;
+      font-size: 24px;
+      color: #ffffff;
+    }
+    .names {
+      font-size: 15px;
+      color: #cccccc;
+      margin-bottom: 5px;
+    }
+    #controls {
+      display: flex;
+      justify-content: center;
+      gap: 10px;
+      margin-top: 5px;
+    }
+    button {
+      background: #4caf50;
+      border: none;
+      color: white;
+      padding: 6px 12px;
+      font-size: 14px;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #66bb6a;
+    }
+    canvas {
+      background: #1e1e2e;
+      display: block;
+      margin: 115px auto 20px auto; /* moved slightly up */
+      border: 2px solid #4caf50;
+      border-radius: 10px;
+      cursor: crosshair;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="names">Areena Panda B098 &nbsp;&nbsp; | &nbsp;&nbsp; Mansi Sahu B107</div>
+    <h1>Travelling Salesman Problem Visualizer (Ant Colony Optimization)</h1>
+    <div id="controls">
+      <button id="runBtn">Run</button>
+      <button id="resetBtn">Reset</button>
+      <button id="clearObsBtn">Clear Obstacles</button>
+    </div>
+  </header>
+
+  <p style="margin-top:115px;">Click on the canvas to add cities. Click "Run" to find the shortest route. Right-click to place an obstacle.</p>
+  <canvas id="tspCanvas" width="1100" height="650"></canvas>
+
+  <script>
+    const canvas = document.getElementById('tspCanvas');
+    const ctx = canvas.getContext('2d');
+    let cities = [];
+    let obstacles = [];
+
+    canvas.addEventListener('click', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      cities.push({x, y});
+      drawScene();
+    });
+
+    canvas.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      obstacles.push({x, y, r: 35});
+      drawScene();
+    });
+
+    document.getElementById('runBtn').addEventListener('click', runACO);
+    document.getElementById('resetBtn').addEventListener('click', resetCanvas);
+    document.getElementById('clearObsBtn').addEventListener('click', () => { obstacles = []; drawScene(); });
+
+    function drawScene(bestPath, bestDist) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      for (let o of obstacles) {
+        ctx.beginPath();
+        ctx.fillStyle = 'rgba(200,50,50,0.6)';
+        ctx.arc(o.x, o.y, o.r, 0, Math.PI*2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(200,50,50,0.9)';
+        ctx.stroke();
+      }
+      if (bestPath && bestPath.length) {
+        ctx.beginPath();
+        ctx.moveTo(bestPath[0].x, bestPath[0].y);
+        for (let i = 1; i < bestPath.length; i++) ctx.lineTo(bestPath[i].x, bestPath[i].y);
+        ctx.lineTo(bestPath[0].x, bestPath[0].y);
+        ctx.strokeStyle = '#4caf50';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      }
+      for (let c of cities) {
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, 7, 0, 2 * Math.PI);
+        ctx.fillStyle = '#ffeb3b';
+        ctx.fill();
+        ctx.strokeStyle = '#222';
+        ctx.stroke();
+      }
+      if (bestDist !== undefined) {
+        ctx.fillStyle = 'white';
+        ctx.font = '16px Arial';
+        ctx.fillText(`Best Distance: ${bestDist.toFixed(2)}`, 20, 40);
+      }
+    }
+
+    function distance(a, b) {
+      return Math.hypot(a.x - b.x, a.y - b.y);
+    }
+
+    function segmentIntersectsCircle(a, b, circle) {
+      const vx = b.x - a.x, vy = b.y - a.y;
+      const wx = circle.x - a.x, wy = circle.y - a.y;
+      const c1 = vx*wx + vy*wy;
+      const c2 = vx*vx + vy*vy;
+      let t = c1 / c2;
+      t = Math.max(0, Math.min(1, t));
+      const px = a.x + vx * t, py = a.y + vy * t;
+      const d = Math.hypot(px - circle.x, py - circle.y);
+      return d < circle.r + 5;
+    }
+
+    function pathValid(path) {
+      for (let i = 0; i < path.length; i++) {
+        const a = path[i];
+        const b = path[(i+1)%path.length];
+        for (let o of obstacles) if (segmentIntersectsCircle(a,b,o)) return false;
+      }
+      return true;
+    }
+
+    function runACO() {
+      if (cities.length < 3) return alert('Add at least 3 cities.');
+      const n = cities.length;
+      const antsCount = 50;
+      const iterations = 200;
+
+      const dist = Array.from({length:n}, (_,i)=>Array(n).fill(0));
+      for (let i=0;i<n;i++) for (let j=0;j<n;j++) if (i!==j) dist[i][j] = distance(cities[i], cities[j]);
+
+      let tau = Array.from({length:n}, ()=>Array(n).fill(1));
+      const alpha = 1, beta = 5, rho = 0.5;
+      let bestPath = null;
+      let bestDist = Infinity;
+
+      for (let it=0; it<iterations; it++) {
+        const allPaths = [];
+        for (let k=0;k<antsCount;k++) {
+          const visited = new Set();
+          const start = Math.floor(Math.random()*n);
+          const path = [start]; visited.add(start);
+          while (path.length < n) {
+            const cur = path[path.length-1];
+            const probs = [];
+            let sum = 0;
+            for (let j=0;j<n;j++) {
+              if (!visited.has(j)) {
+                let penalty = 1;
+                for (let o of obstacles) if (segmentIntersectsCircle(cities[cur], cities[j], o)) { penalty = 0.001; break; }
+                const value = Math.pow(tau[cur][j], alpha) * Math.pow((1/(dist[cur][j]+1e-9)), beta) * penalty;
+                probs.push({j, value});
+                sum += value;
+              }
+            }
+            if (sum === 0) break;
+            let r = Math.random()*sum;
+            let chosen = probs[0].j;
+            for (let p of probs) {
+              r -= p.value;
+              if (r <= 0) { chosen = p.j; break; }
+            }
+            path.push(chosen);
+            visited.add(chosen);
+          }
+          if (path.length === n) {
+            const route = path.map(i=>cities[i]);
+            if (pathValid(route)) {
+              const d = route.reduce((s,c,i)=> s + distance(c, route[(i+1)%route.length]), 0);
+              allPaths.push({path, d});
+              if (d < bestDist) { bestDist = d; bestPath = route.slice(); drawScene(bestPath, bestDist); }
+            }
+          }
+        }
+        for (let i=0;i<n;i++) for (let j=0;j<n;j++) tau[i][j] *= (1 - rho);
+        for (let p of allPaths) {
+          const contribution = 1.0 / p.d;
+          for (let i=0;i<p.path.length;i++) {
+            const a = p.path[i], b = p.path[(i+1)%p.path.length];
+            tau[a][b] += contribution;
+            tau[b][a] += contribution;
+          }
+        }
+      }
+
+      if (bestPath) {
+        drawScene(bestPath, bestDist);
+        alert('Shortest path found: ' + bestDist.toFixed(2));
+      } else {
+        alert('No valid path found. Try clearing obstacles.');
+      }
+    }
+
+    function resetCanvas() {
+      cities = [];
+      obstacles = [];
+      drawScene();
+    }
+
+    drawScene();
+  </script>
+</body>
+</html>
